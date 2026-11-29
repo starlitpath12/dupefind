@@ -11,7 +11,31 @@ fn main() {
     let mut i = 1usize;
 
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].clone();
+
+        if arg == "--" {
+            i += 1;
+            while i < args.len() {
+                roots.push(PathBuf::from(&args[i]));
+                i += 1;
+            }
+            break;
+        }
+
+        if let Some((key, value)) = arg.split_once('=') {
+            match key {
+                "-m" | "--min-size" => min_size = parse_min_size(value),
+                "--format" => format = parse_format(value),
+                _ => {
+                    eprintln!("error: unknown option: {}", arg);
+                    process::exit(2);
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        match arg.as_str() {
             "-h" | "--help" => {
                 print_help();
                 return;
@@ -26,13 +50,7 @@ fn main() {
                     eprintln!("error: --min-size requires a value");
                     process::exit(2);
                 }
-                match args[i].parse::<u64>() {
-                    Ok(value) => min_size = value,
-                    Err(_) => {
-                        eprintln!("error: invalid minimum size: {}", args[i]);
-                        process::exit(2);
-                    }
-                }
+                min_size = parse_min_size(&args[i]);
             }
             "--format" => {
                 i += 1;
@@ -40,28 +58,16 @@ fn main() {
                     eprintln!("error: --format requires a value");
                     process::exit(2);
                 }
-                match args[i].as_str() {
-                    "text" => format = OutputFormat::Text,
-                    "json" => format = OutputFormat::Json,
-                    other => {
-                        eprintln!("error: unknown output format: {}", other);
-                        process::exit(2);
-                    }
-                }
+                format = parse_format(&args[i]);
             }
-            "--" => {
-                i += 1;
-                while i < args.len() {
-                    roots.push(PathBuf::from(&args[i]));
-                    i += 1;
-                }
-                break;
+            arg if arg.starts_with("-m") && arg.len() > 2 => {
+                min_size = parse_min_size(&arg[2..]);
             }
             arg if arg.starts_with('-') => {
                 eprintln!("error: unknown option: {}", arg);
                 process::exit(2);
             }
-            _ => roots.push(PathBuf::from(&args[i])),
+            _ => roots.push(PathBuf::from(&arg)),
         }
         i += 1;
     }
@@ -82,6 +88,27 @@ fn main() {
 
     if !errors.is_empty() {
         process::exit(1);
+    }
+}
+
+fn parse_min_size(value: &str) -> u64 {
+    match value.parse::<u64>() {
+        Ok(value) => value,
+        Err(_) => {
+            eprintln!("error: invalid minimum size: {}", value);
+            process::exit(2);
+        }
+    }
+}
+
+fn parse_format(value: &str) -> OutputFormat {
+    match value {
+        "text" => OutputFormat::Text,
+        "json" => OutputFormat::Json,
+        other => {
+            eprintln!("error: unknown output format: {}", other);
+            process::exit(2);
+        }
     }
 }
 

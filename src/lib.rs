@@ -33,8 +33,8 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
 fn collect_root(root: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
     match fs::symlink_metadata(root) {
         Ok(meta) => {
+            // Symlinks are skipped consistently, including when supplied as roots.
             if meta.file_type().is_symlink() {
-                errors.push(format!("{}: symbolic link skipped", root.display()));
             } else if meta.is_dir() {
                 walk_dir(root, files, errors);
             } else if meta.is_file() {
@@ -53,6 +53,14 @@ fn collect_root(root: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>
 fn walk_dir(dir: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
     match fs::read_dir(dir) {
         Ok(entries) => {
+            let mut entries: Vec<_> = entries.collect();
+            entries.sort_by_key(|entry| {
+                entry
+                    .as_ref()
+                    .map(|entry| entry.file_name())
+                    .unwrap_or_default()
+            });
+
             for entry in entries {
                 match entry {
                     Ok(e) => {
@@ -96,10 +104,11 @@ pub fn find_duplicates(
 
     let mut groups = Vec::new();
 
-    for (size, paths) in by_size {
+    for (size, mut paths) in by_size {
         if paths.len() < 2 {
             continue;
         }
+        paths.sort();
 
         let mut by_hash: HashMap<u64, Vec<PathBuf>> = HashMap::new();
         for path in paths {
@@ -113,8 +122,9 @@ pub fn find_duplicates(
             if candidates.len() < 2 {
                 continue;
             }
-            for exact in partition_exact(candidates) {
+            for mut exact in partition_exact(candidates, &mut errors) {
                 if exact.len() >= 2 {
+                    exact.sort();
                     groups.push(DuplicateGroup {
                         size,
                         files: exact,
@@ -161,15 +171,23 @@ fn file_hash(path: &Path) -> std::io::Result<u64> {
     Ok(hasher.finish())
 }
 
-fn partition_exact(paths: Vec<PathBuf>) -> Vec<Vec<PathBuf>> {
+fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<PathBuf>> {
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     for path in paths {
         let mut placed = false;
         for group in &mut groups {
-            if files_equal(&group[0], &path).unwrap_or(false) {
-                group.push(path.clone());
-                placed = true;
-                break;
+            match files_equal(&group[0], &path) {
+                Ok(true) => {
+                    group.push(path.clone());
+                    placed = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    errors.push(format!("{}: {}", path.display(), err));
+                    placed = true;
+                    break;
+                }
             }
         }
         if !placed {
@@ -200,10 +218,13 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
 }
 
 pub fn reclaimable_bytes(groups: &[DuplicateGroup]) -> u64 {
-    groups
-        .iter()
-        .map(|group| group.size * (group.files.len() as u64 - 1))
-        .sum()
+    groups.iter().fold(0u64, |total, group| {
+        total.saturating_add(
+            group
+                .size
+                .saturating_mul(group.files.len().saturating_sub(1) as u64),
+        )
+    })
 }
 
 pub fn format_text(groups: &[DuplicateGroup], errors: &[String]) -> String {
