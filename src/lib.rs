@@ -1,0 +1,304 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct FileInfo {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DuplicateGroup {
+    pub size: u64,
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    Text,
+    Json,
+}
+
+pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut errors = Vec::new();
+    for root in roots {
+        collect_root(root, &mut files, &mut errors);
+    }
+    (files, errors)
+}
+
+fn collect_root(root: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
+    match fs::symlink_metadata(root) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                errors.push(format!("{}: symbolic link skipped", root.display()));
+            } else if meta.is_dir() {
+                walk_dir(root, files, errors);
+            } else if meta.is_file() {
+                files.push(FileInfo {
+                    path: root.to_path_buf(),
+                    size: meta.len(),
+                });
+            } else {
+                errors.push(format!("{}: not a regular file or directory", root.display()));
+            }
+        }
+        Err(err) => errors.push(format!("{}: {}", root.display(), err)),
+    }
+}
+
+fn walk_dir(dir: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) => {
+                        let path = e.path();
+                        match fs::symlink_metadata(&path) {
+                            Ok(meta) => {
+                                if meta.file_type().is_symlink() {
+                                    // Skip symlinks to avoid cycles and surprising results.
+                                } else if meta.is_dir() {
+                                    walk_dir(&path, files, errors);
+                                } else if meta.is_file() {
+                                    files.push(FileInfo {
+                                        path,
+                                        size: meta.len(),
+                                    });
+                                }
+                            }
+                            Err(err) => errors.push(format!("{}: {}", path.display(), err)),
+                        }
+                    }
+                    Err(err) => errors.push(err.to_string()),
+                }
+            }
+        }
+        Err(err) => errors.push(format!("{}: {}", dir.display(), err)),
+    }
+}
+
+pub fn find_duplicates(
+    files: &[FileInfo],
+    min_size: u64,
+) -> (Vec<DuplicateGroup>, Vec<String>) {
+    let mut errors = Vec::new();
+
+    let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+    for file in files {
+        if file.size >= min_size {
+            by_size.entry(file.size).or_default().push(file.path.clone());
+        }
+    }
+
+    let mut groups = Vec::new();
+
+    for (size, paths) in by_size {
+        if paths.len() < 2 {
+            continue;
+        }
+
+        let mut by_hash: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+        for path in paths {
+            match file_hash(&path) {
+                Ok(hash) => by_hash.entry(hash).or_default().push(path),
+                Err(err) => errors.push(format!("{}: {}", path.display(), err)),
+            }
+        }
+
+        for candidates in by_hash.into_values() {
+            if candidates.len() < 2 {
+                continue;
+            }
+            for exact in partition_exact(candidates) {
+                if exact.len() >= 2 {
+                    groups.push(DuplicateGroup {
+                        size,
+                        files: exact,
+                    });
+                }
+            }
+        }
+    }
+
+    groups.sort_by(|a, b| {
+        b.size
+            .cmp(&a.size)
+            .then_with(|| {
+                let left = a
+                    .files
+                    .first()
+                    .map(|path| path.to_string_lossy())
+                    .unwrap_or_default();
+                let right = b
+                    .files
+                    .first()
+                    .map(|path| path.to_string_lossy())
+                    .unwrap_or_default();
+                left.cmp(&right)
+            })
+    });
+
+    (groups, errors)
+}
+
+fn file_hash(path: &Path) -> std::io::Result<u64> {
+    use std::hash::Hasher;
+    let file = File::open(path)?;
+    let mut reader = BufReader::new(file);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.write(&buffer[..read]);
+    }
+    Ok(hasher.finish())
+}
+
+fn partition_exact(paths: Vec<PathBuf>) -> Vec<Vec<PathBuf>> {
+    let mut groups: Vec<Vec<PathBuf>> = Vec::new();
+    for path in paths {
+        let mut placed = false;
+        for group in &mut groups {
+            if files_equal(&group[0], &path).unwrap_or(false) {
+                group.push(path.clone());
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            groups.push(vec![path]);
+        }
+    }
+    groups
+}
+
+fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let mut ra = BufReader::new(File::open(a)?);
+    let mut rb = BufReader::new(File::open(b)?);
+    let mut ba = [0u8; 64 * 1024];
+    let mut bb = [0u8; 64 * 1024];
+    loop {
+        let na = ra.read(&mut ba)?;
+        let nb = rb.read(&mut bb)?;
+        if na != nb {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+        if ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+    }
+}
+
+pub fn reclaimable_bytes(groups: &[DuplicateGroup]) -> u64 {
+    groups
+        .iter()
+        .map(|group| group.size * (group.files.len() as u64 - 1))
+        .sum()
+}
+
+pub fn format_text(groups: &[DuplicateGroup], errors: &[String]) -> String {
+    let mut output = String::new();
+
+    if groups.is_empty() {
+        output.push_str("No duplicate files found.\n");
+    } else {
+        let redundant: usize = groups.iter().map(|group| group.files.len() - 1).sum();
+        output.push_str(&format!(
+            "Found {} duplicate group(s) ({} redundant file(s), {} bytes reclaimable)\n\n",
+            groups.len(),
+            redundant,
+            reclaimable_bytes(groups)
+        ));
+        for group in groups {
+            output.push_str(&format!(
+                "Size: {} bytes ({} files, {} redundant)\n",
+                group.size,
+                group.files.len(),
+                group.files.len() - 1
+            ));
+            for path in &group.files {
+                output.push_str(&format!("  {}\n", path.display()));
+            }
+            output.push('\n');
+        }
+    }
+
+    if !errors.is_empty() {
+        output.push_str(&format!(
+            "Skipped {} file(s) due to errors:\n",
+            errors.len()
+        ));
+        for error in errors {
+            output.push_str(&format!("  {}\n", error));
+        }
+    }
+
+    output
+}
+
+pub fn format_json(groups: &[DuplicateGroup], errors: &[String]) -> String {
+    let mut output = String::new();
+    output.push_str("{\n");
+    output.push_str("  \"groups\": [\n");
+
+    for (group_index, group) in groups.iter().enumerate() {
+        if group_index > 0 {
+            output.push_str(",\n");
+        }
+        output.push_str(&format!(
+            "    {{\"size\": {}, \"files\": [",
+            group.size
+        ));
+        for (file_index, path) in group.files.iter().enumerate() {
+            if file_index > 0 {
+                output.push(',');
+            }
+            output.push_str(&format!("\"{}\"", json_escape(&path.to_string_lossy())));
+        }
+        output.push_str("]}");
+    }
+
+    output.push_str("\n  ],\n");
+    output.push_str(&format!(
+        "  \"reclaimableBytes\": {},\n",
+        reclaimable_bytes(groups)
+    ));
+    output.push_str("  \"errors\": [");
+    for (index, error) in errors.iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str(&format!("\"{}\"", json_escape(error)));
+    }
+    output.push_str("]\n}\n");
+
+    output
+}
+
+fn json_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                escaped.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}

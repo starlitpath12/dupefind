@@ -1,0 +1,8 @@
+[package]
+name = "dupefind"
+version = "0.1.0"
+edition = "2021"
+description = "Find duplicate files by size and content"
+license = "MIT"
+
+[dependencies]
