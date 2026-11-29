@@ -1,0 +1,243 @@
+# SECOND SECT WORKER — runs on a GitHub runner alongside the worker on the VM.
+#
+# THIS WORKFLOW CAN COEXIST WITH PROJECT SOURCE. Since 2026-09-26, promoted companion repositories
+# keep their existing source code; Jarvis overlays only this workflow file. The runner downloads
+# the current worker runtime into `RUNNER_TEMP` without replacing the repository's package or
+# source files. `WORKER_TOKEN` remains a global secret, so only the primary repository approved
+# by the sect enables this workflow; companion repositories keep Actions disabled.
+#
+# COORDINATION WITH THE VM: there is deliberately no coordinator here — Postgres already arbitrates
+# claims. `claimNextJob` is one atomic UPDATE: two workers either receive different rows, or one
+# receives a row while the other receives null. Together with the `jobs_one_active_per_account`
+# index, two jobs for the same account are structurally impossible. Adding another "work sharing"
+# layer here would create a second rule that could drift away from the actual source of truth.
+#
+# THREE REQUIREMENTS MUST HOLD, and all three are expressed as numbers:
+#
+#   1. WORKER_ID must differ from the VM worker (`tong-mon-khoiloi`). If they match, the two
+#      processes overwrite each other in the `workers` table and the Worker dashboard reports
+#      the wrong process as being on duty.
+#
+#   2. Lifetime must be SHORTER than the platform hard limit. GitHub terminates a runner after
+#      6 hours; if it kills a 35-minute Maze run, the heartbeat stops and `reapStaleJobs` marks
+#      that job failed after 3 minutes. Therefore:
+#        stop claiming jobs at minute 290 → allow up to 50 minutes to drain → 340 < 350 (job timeout)
+#        < 360 (platform limit). Both safety margins are 10 minutes.
+#
+#   3. The schedule interval must be SHORTER than the worker lifetime. A run lasts ~4.8 hours,
+#      while cron fires every 4 hours, so the next run is already queued when the current run
+#      drains. `concurrency` allows exactly one active run and one pending run, so runs never
+#      overlap and the gap between them is close to zero.
+#
+# CAPACITY: the runner has 4 CPUs / 16 GB. On the 4-vCPU VM, measured on 2026-08-10: 8 slots
+# produced load 14 and jobs failed from timeouts; 5 slots produced load ~2. The runner has less
+# RAM and shared I/O, so this workflow uses 2 slots deliberately. The VM remains the primary
+# worker; GitHub Actions provides additional capacity.
+#
+# SETUP — one item, already configured by automated repository provisioning: under Settings →
+# Secrets and variables → Actions, add `WORKER_TOKEN` with the exact value configured in Vercel.
+# Manual setup is needed only when creating a repository by hand. If the secret is missing, the
+# final worker step exits immediately with a clear error instead of running idle and leaving the
+# operator to guess why.
+
+name: "Winter Sky Sketches"
+
+on:
+  schedule:
+    # See requirement 3 above: the interval is shorter than the lifetime, so the next run is
+    # already pending when the current worker drains.
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      tuoi_tho_ms:
+        # ONLY for testing the run chain: this step executes after the worker, so the run must
+        # end early to verify that the chain dispatches correctly. Cron-triggered runs NEVER
+        # receive inputs and always use the default — changing this value cannot affect production.
+        description: "Lifetime (ms) — leave blank to use the 290-minute default"
+        required: false
+        default: ""
+
+# Exactly ONE GitHub worker run at a time. `cancel-in-progress: false` is required: cancelling an
+# active run would interrupt jobs in progress, precisely what this design is intended to prevent.
+concurrency:
+  group: linh-su-github
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # Required to POST .../actions/workflows/<file>/dispatches — see the final "Dispatch next run" step.
+  actions: write
+
+jobs:
+  linh-su:
+    name: "Tracing the bright constellations"
+    runs-on: ubuntu-latest
+    # 350 minutes: GitHub's timeout fires BEFORE the platform's 6-hour hard limit, so the run
+    # ends with a readable failure instead of disappearing without an explanation.
+    timeout-minutes: 350
+    steps:
+      # Start the loop-guard clock before everything else so setup time is included — even a run
+      # that fails while downloading the runtime must be caught by the guard.
+      - name: Record start time
+        run: echo "BAT_DAU_LUC=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Repository source stays owned by the project. The worker runtime is downloaded into
+      # RUNNER_TEMP, so promoting or updating a primary repository only touches this workflow.
+      - name: Download current worker runtime
+        env:
+          WEB_URL: ${{ vars.WEB_URL || 'https://158.180.59.36.sslip.io' }}
+          WORKER_FALLBACK_URL: ${{ vars.WORKER_FALLBACK_URL || 'https://auto-hh3d.online' }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/linh-su-runtime"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+
+          download_runtime() {
+            local base="${1%/}"
+            curl -fsSL --retry 3 --retry-delay 2 "$base/linh-su/goi-linh-su.tgz" | tar -xz -C "$dir"
+          }
+
+          if ! download_runtime "$WEB_URL"; then
+            echo "::warning::Primary runtime endpoint failed; trying the trusted fallback."
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            download_runtime "$WORKER_FALLBACK_URL"
+          fi
+
+          test -f "$dir/worker.mjs"
+          test -f "$dir/package.json"
+          test -f "$dir/node_modules/playwright-core/cli.js"
+          echo "LINH_SU_RUNTIME=$dir" >> "$GITHUB_ENV"
+
+      - name: Install Chromium for worker runtime
+        run: |
+          set -euo pipefail
+          cd "$LINH_SU_RUNTIME"
+          # 11/11/2026: Ubuntu apt mirrors stopped resolving on GitHub runners.
+          # Installing OS dependencies invokes apt even though this Ubuntu image
+          # already has the required Chromium shared libraries. Missing optional
+          # fonts caused the whole workflow to fail at startup.
+          # Only download the revision pinned by the bundled playwright-core.
+          for attempt in 1 2 3; do
+            if node node_modules/playwright-core/cli.js install chromium; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Chromium download failed after 3 attempts."
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+
+          # Launch full Chromium in the SAME channel as the worker runtime,
+          # and verify renderer readiness before claiming real jobs.
+          node --input-type=module <<'NODE'
+          import { chromium } from "playwright-core";
+          const browser = await chromium.launch({ channel: "chromium", headless: true });
+          try {
+            const page = await browser.newPage();
+            await page.goto("data:text/html,<title>HH3D-CHROMIUM-READY</title>");
+            if (await page.title() !== "HH3D-CHROMIUM-READY") {
+              throw new Error("Chromium smoke page was not rendered.");
+            }
+            console.log("Chromium launch OK:", browser.version());
+          } finally {
+            await browser.close();
+          }
+          NODE
+
+      - name: Run worker
+        env:
+          WEB_URL: ${{ vars.WEB_URL || 'https://158.180.59.36.sslip.io' }}
+          WORKER_FALLBACK_URL: ${{ vars.WORKER_FALLBACK_URL || 'https://auto-hh3d.online' }}
+          WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+          WORKER_ID: otxz71xr41esva6qyw3v
+          WORKER_MAX_JOBS: "2"
+          WORKER_QUEST_TABS: "3"
+          WORKER_MAX_LIFETIME_MS: ${{ inputs.tuoi_tho_ms || '17400000' }}
+          WORKER_DRAIN_TIMEOUT_MS: "3000000"
+          WORKER_SOLVE_TURNSTILE: "1"
+          # GitHub Actions is the outer supervisor: when the worker detects a newer web version,
+          # it drains active jobs and exits with code 90; the next step reads that code and
+          # immediately dispatches a new run that downloads the updated runtime.
+          WORKER_SELF_UPDATE: "1"
+        run: |
+          set -u
+          if [ -z "${WORKER_TOKEN:-}" ]; then
+            echo "::error::Missing WORKER_TOKEN secret."
+            exit 1
+          fi
+
+          set +e
+          node "$LINH_SU_RUNTIME/worker.mjs"
+          ma=$?
+          set -e
+          echo "LINH_SU_EXIT=$ma" >> "$GITHUB_ENV"
+
+          # Exit code 90 is not a failure: the worker stopped claiming jobs and waited for all
+          # active jobs to finish. Convert it to success so Actions does not mark a clean runtime
+          # upgrade as a failed run.
+          if [ "$ma" -eq 90 ]; then
+            echo "::notice::Worker drained for a runtime update; the next run will be dispatched immediately."
+            exit 0
+          fi
+          exit "$ma"
+
+      - name: Dispatch next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Keep the same expression as the worker step above — both places must use the same
+          # lifetime value, otherwise the guard would measure a different lifetime from the worker.
+          TUOI_THO_MS: ${{ inputs.tuoi_tho_ms || '17400000' }}
+        run: |
+          set -eu
+          troi=$(( $(date +%s) - BAT_DAU_LUC ))
+
+          if [ "${LINH_SU_EXIT:-}" = "90" ]; then
+            echo "Worker requested a runtime update (exit code 90) — bypassing the early-exit guard and immediately chaining the next run."
+          else
+            if [ "${TUOI_THO_MS:-0}" -le 0 ]; then
+              echo "::warning::Could not read the lifetime (TUOI_THO_MS='${TUOI_THO_MS:-}') — not chaining this run; the scheduled cron will recover."
+              exit 0
+            fi
+
+            nguong=$(( TUOI_THO_MS / 2000 ))
+            if [ "$troi" -lt "$nguong" ]; then
+              echo "This run has been active for ${troi}s, less than half its configured lifetime (${nguong}s) — NOT chaining."
+              echo "This guard prevents a short-lived run from dispatching another run and consuming Actions minutes indefinitely."
+              echo "The scheduled cron will restart the worker fleet within 4 hours."
+              exit 0
+            fi
+          fi
+
+          # Workflow file in the worker repository — must match WORKFLOW_TARGET_PATH in scripts/githubKhoiloi.mts.
+          # GitHub may use a custom filename per repository; never hardcode linh-su.yml.
+          # GITHUB_WORKFLOW_REF: owner/repo/.github/workflows/<filename>@refs/heads/<branch>.
+          wf_ref="${GITHUB_WORKFLOW_REF%%@*}"
+          wf_file="${wf_ref##*/}"
+          case "$wf_file" in
+            *.yml|*.yaml) ;;
+            *) echo "::error::Cannot resolve workflow filename from GITHUB_WORKFLOW_REF"; exit 1 ;;
+          esac
+          ma=$(curl -sS -o /tmp/noi-chuoi.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$wf_file/dispatches" \
+            -d "{\"ref\":\"$GITHUB_REF_NAME\"}") || ma=000
+
+          if [ "$ma" = "204" ]; then
+            echo "Dispatched the next run on branch $GITHUB_REF_NAME (this run was active for ${troi}s)."
+          else
+            echo "::error::Failed to dispatch the next run (HTTP $ma): $(head -c 300 /tmp/noi-chuoi.out 2>/dev/null || true)"
+            echo "::error::The run chain is broken — the worker must wait for the next cron trigger (up to 4 hours). Check the GITHUB_TOKEN actions:write permission."
+            exit 1
+          fi
