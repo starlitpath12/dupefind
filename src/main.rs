@@ -22,17 +22,21 @@ fn main() {
             break;
         }
 
-        if let Some((key, value)) = arg.split_once('=') {
-            match key {
-                "-m" | "--min-size" => min_size = parse_min_size(value),
-                "--format" => format = parse_format(value),
-                _ => {
-                    eprintln!("error: unknown option: {}", arg);
-                    process::exit(2);
+        // Only treat `key=value` forms as options when the argument is an option.
+        // This allows paths such as `foo=bar.txt` to be scanned normally.
+        if arg.starts_with('-') {
+            if let Some((key, value)) = arg.split_once('=') {
+                match key {
+                    "-m" | "--min-size" => min_size = parse_min_size(value),
+                    "--format" => format = parse_format(value),
+                    _ => {
+                        eprintln!("error: unknown option: {}", arg);
+                        process::exit(2);
+                    }
                 }
+                i += 1;
+                continue;
             }
-            i += 1;
-            continue;
         }
 
         match arg.as_str() {

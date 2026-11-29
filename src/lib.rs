@@ -104,7 +104,9 @@ pub fn find_duplicates(
 
     let mut groups = Vec::new();
 
-    for (size, mut paths) in by_size {
+    let mut size_groups: Vec<(u64, Vec<PathBuf>)> = by_size.into_iter().collect();
+    size_groups.sort_by_key(|(size, _)| *size);
+    for (size, mut paths) in size_groups {
         if paths.len() < 2 {
             continue;
         }
@@ -118,7 +120,9 @@ pub fn find_duplicates(
             }
         }
 
-        for candidates in by_hash.into_values() {
+        let mut hash_groups: Vec<(u64, Vec<PathBuf>)> = by_hash.into_iter().collect();
+        hash_groups.sort_by_key(|(hash, _)| *hash);
+        for (_hash, candidates) in hash_groups {
             if candidates.len() < 2 {
                 continue;
             }
@@ -137,19 +141,7 @@ pub fn find_duplicates(
     groups.sort_by(|a, b| {
         b.size
             .cmp(&a.size)
-            .then_with(|| {
-                let left = a
-                    .files
-                    .first()
-                    .map(|path| path.to_string_lossy())
-                    .unwrap_or_default();
-                let right = b
-                    .files
-                    .first()
-                    .map(|path| path.to_string_lossy())
-                    .unwrap_or_default();
-                left.cmp(&right)
-            })
+            .then_with(|| a.files.first().cmp(&b.files.first()))
     });
 
     (groups, errors)
