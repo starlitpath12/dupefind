@@ -64,7 +64,10 @@ fn main() {
                 }
                 format = parse_format(&args[i]);
             }
-            arg if arg.starts_with("-m") && arg.len() > 2 => {
+            arg if arg.starts_with("-m")
+                && arg.len() > 2
+                && arg[2..].bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
                 min_size = parse_min_size(&arg[2..]);
             }
             arg if arg.starts_with('-') => {

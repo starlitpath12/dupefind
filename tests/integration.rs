@@ -1,4 +1,4 @@
-use dupefind::{find_duplicates, walk_files};
+use dupefind::{find_duplicates, format_json, reclaimable_bytes, walk_files, DuplicateGroup};
 use std::fs;
 use std::path::PathBuf;
 
@@ -66,6 +66,56 @@ fn different_content_same_size_not_grouped() {
     let (files, _) = walk_files(&[root.clone()]);
     let (groups, _) = find_duplicates(&files, 1);
     assert!(groups.is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn json_output_reports_groups_errors_and_reclaimable_bytes() {
+    let groups = vec![DuplicateGroup {
+        size: 5,
+        files: vec![PathBuf::from("first.txt"), PathBuf::from("second.txt")],
+    }];
+    let errors = vec!["missing.txt: No such file or directory".to_string()];
+
+    let json = format_json(&groups, &errors);
+
+    assert!(json.contains("\"size\": 5"));
+    assert!(json.contains("\"first.txt\""));
+    assert!(json.contains("\"second.txt\""));
+    assert!(json.contains("\"reclaimableBytes\": 5"));
+    assert!(json.contains("\"errors\": [\"missing.txt: No such file or directory\"]"));
+}
+
+#[test]
+fn reclaimable_bytes_sums_redundant_file_sizes() {
+    let groups = vec![
+        DuplicateGroup {
+            size: 10,
+            files: vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")],
+        },
+        DuplicateGroup {
+            size: 4,
+            files: vec![PathBuf::from("d"), PathBuf::from("e")],
+        },
+    ];
+
+    assert_eq!(reclaimable_bytes(&groups), 24);
+}
+
+#[cfg(unix)]
+#[test]
+fn walk_files_skips_symbolic_links() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_root("symlink");
+    fs::write(root.join("real.txt"), b"content").unwrap();
+    symlink(root.join("real.txt"), root.join("link.txt")).unwrap();
+
+    let (files, errors) = walk_files(&[root.clone()]);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, root.join("real.txt"));
 
     let _ = fs::remove_dir_all(&root);
 }

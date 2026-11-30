@@ -76,12 +76,17 @@ fn walk_dir(dir: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
                                         path,
                                         size: meta.len(),
                                     });
+                                } else {
+                                    errors.push(format!(
+                                        "{}: not a regular file or directory",
+                                        path.display()
+                                    ));
                                 }
                             }
                             Err(err) => errors.push(format!("{}: {}", path.display(), err)),
                         }
                     }
-                    Err(err) => errors.push(err.to_string()),
+                    Err(err) => errors.push(format!("{}: {}", dir.display(), err)),
                 }
             }
         }
@@ -150,7 +155,7 @@ pub fn find_duplicates(
 fn file_hash(path: &Path) -> std::io::Result<u64> {
     use std::hash::Hasher;
     let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -190,8 +195,8 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
 }
 
 fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
-    let mut ra = BufReader::new(File::open(a)?);
-    let mut rb = BufReader::new(File::open(b)?);
+    let mut ra = BufReader::with_capacity(64 * 1024, File::open(a)?);
+    let mut rb = BufReader::with_capacity(64 * 1024, File::open(b)?);
     let mut ba = [0u8; 64 * 1024];
     let mut bb = [0u8; 64 * 1024];
     loop {
