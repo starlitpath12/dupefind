@@ -1,36 +1,76 @@
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process;
 
 use dupefind::{find_duplicates, format_json, format_text, walk_files, OutputFormat};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<_> = std::env::args_os().collect();
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut min_size: u64 = 1;
     let mut format = OutputFormat::Text;
     let mut i = 1usize;
 
     while i < args.len() {
-        let arg = args[i].clone();
+        let arg = &args[i];
 
-        if arg == "--" {
+        if arg == OsStr::new("--") {
             i += 1;
             while i < args.len() {
-                roots.push(PathBuf::from(&args[i]));
+                roots.push(PathBuf::from(args[i].clone()));
                 i += 1;
             }
             break;
         }
 
-        // Only treat `key=value` forms as options when the argument is an option.
-        // This allows paths such as `foo=bar.txt` to be scanned normally.
-        if arg.starts_with('-') {
-            if let Some((key, value)) = arg.split_once('=') {
-                match key {
-                    "-m" | "--min-size" => min_size = parse_min_size(value),
-                    "--format" => format = parse_format(value),
+        if let Some(text) = arg.to_str() {
+            if text.starts_with('-') {
+                if let Some((key, value)) = text.split_once('=') {
+                    match key {
+                        "-m" | "--min-size" => min_size = parse_min_size(value),
+                        "--format" => format = parse_format(value),
+                        _ => {
+                            eprintln!("error: unknown option: {}", text);
+                            process::exit(2);
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+
+                match text {
+                    "-h" | "--help" => {
+                        print_help();
+                        return;
+                    }
+                    "-V" | "--version" => {
+                        println!("dupefind {}", env!("CARGO_PKG_VERSION"));
+                        return;
+                    }
+                    "-m" | "--min-size" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("error: --min-size requires a value");
+                            process::exit(2);
+                        }
+                        min_size = parse_min_size_os(args[i].as_os_str());
+                    }
+                    "--format" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("error: --format requires a value");
+                            process::exit(2);
+                        }
+                        format = parse_format_os(args[i].as_os_str());
+                    }
+                    text if text.starts_with("-m")
+                        && text.len() > 2
+                        && text[2..].bytes().all(|byte| byte.is_ascii_digit()) =>
+                    {
+                        min_size = parse_min_size(&text[2..]);
+                    }
                     _ => {
-                        eprintln!("error: unknown option: {}", arg);
+                        eprintln!("error: unknown option: {}", text);
                         process::exit(2);
                     }
                 }
@@ -39,43 +79,7 @@ fn main() {
             }
         }
 
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print_help();
-                return;
-            }
-            "-V" | "--version" => {
-                println!("dupefind {}", env!("CARGO_PKG_VERSION"));
-                return;
-            }
-            "-m" | "--min-size" => {
-                i += 1;
-                if i >= args.len() {
-                    eprintln!("error: --min-size requires a value");
-                    process::exit(2);
-                }
-                min_size = parse_min_size(&args[i]);
-            }
-            "--format" => {
-                i += 1;
-                if i >= args.len() {
-                    eprintln!("error: --format requires a value");
-                    process::exit(2);
-                }
-                format = parse_format(&args[i]);
-            }
-            arg if arg.starts_with("-m")
-                && arg.len() > 2
-                && arg[2..].bytes().all(|byte| byte.is_ascii_digit()) =>
-            {
-                min_size = parse_min_size(&arg[2..]);
-            }
-            arg if arg.starts_with('-') => {
-                eprintln!("error: unknown option: {}", arg);
-                process::exit(2);
-            }
-            _ => roots.push(PathBuf::from(&arg)),
-        }
+        roots.push(PathBuf::from(arg.clone()));
         i += 1;
     }
 
@@ -108,12 +112,38 @@ fn parse_min_size(value: &str) -> u64 {
     }
 }
 
+fn parse_min_size_os(value: &OsStr) -> u64 {
+    match value.to_str() {
+        Some(value) => parse_min_size(value),
+        None => {
+            eprintln!(
+                "error: invalid minimum size: {}",
+                value.to_string_lossy()
+            );
+            process::exit(2);
+        }
+    }
+}
+
 fn parse_format(value: &str) -> OutputFormat {
     match value {
         "text" => OutputFormat::Text,
         "json" => OutputFormat::Json,
         other => {
             eprintln!("error: unknown output format: {}", other);
+            process::exit(2);
+        }
+    }
+}
+
+fn parse_format_os(value: &OsStr) -> OutputFormat {
+    match value.to_str() {
+        Some(value) => parse_format(value),
+        None => {
+            eprintln!(
+                "error: unknown output format: {}",
+                value.to_string_lossy()
+            );
             process::exit(2);
         }
     }
