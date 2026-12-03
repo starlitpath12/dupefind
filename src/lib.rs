@@ -195,6 +195,11 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
 }
 
 fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
+    // A quick size check avoids reading files whose lengths already differ.
+    if fs::metadata(a)?.len() != fs::metadata(b)?.len() {
+        return Ok(false);
+    }
+
     let mut ra = BufReader::with_capacity(64 * 1024, File::open(a)?);
     let mut rb = BufReader::with_capacity(64 * 1024, File::open(b)?);
     let mut ba = [0u8; 64 * 1024];
