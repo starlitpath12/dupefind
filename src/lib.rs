@@ -1,15 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInfo {
     pub path: PathBuf,
     pub size: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateGroup {
     pub size: u64,
     pub files: Vec<PathBuf>,
@@ -27,6 +27,12 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     for root in roots {
         collect_root(root, &mut files, &mut errors);
     }
+
+    // The same path can be supplied through overlapping roots. Reporting it as a
+    // duplicate of itself would be a false positive.
+    let mut seen_paths = HashSet::new();
+    files.retain(|file| seen_paths.insert(file.path.clone()));
+
     (files, errors)
 }
 
@@ -235,7 +241,10 @@ pub fn format_text(groups: &[DuplicateGroup], errors: &[String]) -> String {
     if groups.is_empty() {
         output.push_str("No duplicate files found.\n");
     } else {
-        let redundant: usize = groups.iter().map(|group| group.files.len() - 1).sum();
+        let redundant: usize = groups
+            .iter()
+            .map(|group| group.files.len().saturating_sub(1))
+            .sum();
         output.push_str(&format!(
             "Found {} duplicate group(s) ({} redundant file(s), {} bytes reclaimable)\n\n",
             groups.len(),
@@ -247,7 +256,7 @@ pub fn format_text(groups: &[DuplicateGroup], errors: &[String]) -> String {
                 "Size: {} bytes ({} files, {} redundant)\n",
                 group.size,
                 group.files.len(),
-                group.files.len() - 1
+                group.files.len().saturating_sub(1)
             ));
             for path in &group.files {
                 output.push_str(&format!("  {}\n", path.display()));

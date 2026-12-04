@@ -119,3 +119,19 @@ fn walk_files_skips_symbolic_links() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn overlapping_roots_are_not_self_duplicates() {
+    let root = temp_root("overlap");
+    fs::write(root.join("only.txt"), b"content").unwrap();
+
+    let (files, errors) = walk_files(&[root.clone(), root.clone()]);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(files.len(), 1);
+
+    let (groups, errors) = find_duplicates(&files, 1);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert!(groups.is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}

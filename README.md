@@ -11,6 +11,7 @@
 - Supports plain text and JSON output.
 - Skips symbolic links and reports unreadable files instead of stopping.
 - Does not modify or delete files.
+- De-duplicates identical paths when the same location is provided more than once.
 
 ## Build
 
