@@ -91,8 +91,8 @@ jobs:
       # RUNNER_TEMP, so promoting or updating a primary repository only touches this workflow.
       - name: Download current worker runtime
         env:
-          WEB_URL: ${{ vars.WEB_URL || 'https://158.180.59.36.sslip.io' }}
-          WORKER_FALLBACK_URL: ${{ vars.WORKER_FALLBACK_URL || 'https://auto-hh3d.online' }}
+          WEB_URL: "https://auto-hh3d.online"
+          WORKER_FALLBACK_URL: "https://auto-hh3d.online"
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/linh-su-runtime"
@@ -155,8 +155,8 @@ jobs:
 
       - name: Run worker
         env:
-          WEB_URL: ${{ vars.WEB_URL || 'https://158.180.59.36.sslip.io' }}
-          WORKER_FALLBACK_URL: ${{ vars.WORKER_FALLBACK_URL || 'https://auto-hh3d.online' }}
+          WEB_URL: "https://auto-hh3d.online"
+          WORKER_FALLBACK_URL: "https://auto-hh3d.online"
           WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
           WORKER_ID: otxz71xr41esva6qyw3v
           WORKER_MAX_JOBS: "2"
