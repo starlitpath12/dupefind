@@ -33,6 +33,10 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     let mut seen_paths = HashSet::new();
     files.retain(|file| seen_paths.insert(file.path.clone()));
 
+    // Overlapping roots can also produce the same scan error more than once.
+    let mut seen_errors = HashSet::new();
+    errors.retain(|error| seen_errors.insert(error.clone()));
+
     (files, errors)
 }
 

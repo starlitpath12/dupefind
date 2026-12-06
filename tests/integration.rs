@@ -135,3 +135,15 @@ fn overlapping_roots_are_not_self_duplicates() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn overlapping_roots_do_not_duplicate_errors() {
+    let root = temp_root("overlap-errors");
+    let missing = root.join("missing");
+
+    let (files, errors) = walk_files(&[missing.clone(), missing.clone()]);
+    assert!(files.is_empty());
+    assert_eq!(errors.len(), 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
