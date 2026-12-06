@@ -101,10 +101,14 @@ jobs:
 
           download_runtime() {
             local base="${1%/}"
-            curl -fsSL --retry 3 --retry-delay 2 "$base/linh-su/goi-linh-su.tgz" | tar -xz -C "$dir"
+            curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 --retry-max-time 120 --retry-delay 2 "$base/linh-su/goi-linh-su.tgz" | tar -xz -C "$dir"
           }
 
           if ! download_runtime "$WEB_URL"; then
+            if [ "$WEB_URL" = "$WORKER_FALLBACK_URL" ]; then
+              echo "::error::Runtime download failed at the canonical domain."
+              exit 1
+            fi
             echo "::warning::Primary runtime endpoint failed; trying the trusted fallback."
             rm -rf "$dir"
             mkdir -p "$dir"
