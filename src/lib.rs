@@ -182,6 +182,7 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     for path in paths {
         let mut placed = false;
+        let mut had_error = false;
         let mut reported_error = false;
         for group in &mut groups {
             match files_equal(&group[0], &path) {
@@ -192,6 +193,7 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                 }
                 Ok(false) => {}
                 Err(err) => {
+                    had_error = true;
                     if !reported_error {
                         errors.push(format!("{}: {}", path.display(), err));
                         reported_error = true;
@@ -199,7 +201,9 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                 }
             }
         }
-        if !placed {
+        // A file that could not be compared is reported above and must not become
+        // a representative for later candidates.
+        if !placed && !had_error {
             groups.push(vec![path]);
         }
     }
