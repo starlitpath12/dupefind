@@ -28,10 +28,18 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
         collect_root(root, &mut files, &mut errors);
     }
 
-    // The same path can be supplied through overlapping roots. Reporting it as a
-    // duplicate of itself would be a false positive.
+    // The same location can be supplied through overlapping roots using different
+    // spellings (for example `dir` and `dir/.`). Canonicalize only for identity
+    // tracking so those files are not reported as duplicates of themselves,
+    // while the paths shown in the output remain unchanged.
     let mut seen_paths = HashSet::new();
-    files.retain(|file| seen_paths.insert(file.path.clone()));
+    files.retain(|file| {
+        let identity = file
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| file.path.clone());
+        seen_paths.insert(identity)
+    });
 
     // Overlapping roots can also produce the same scan error more than once.
     let mut seen_errors = HashSet::new();
