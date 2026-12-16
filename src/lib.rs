@@ -165,6 +165,14 @@ pub fn find_duplicates(
 ) -> (Vec<DuplicateGroup>, Vec<String>) {
     let mut errors = Vec::new();
 
+    // Keep the same path-identity deduplication as walk_files so callers that
+    // supply overlapping roots or repeated paths do not create self-duplicates.
+    let mut seen_paths = HashSet::new();
+    let files: Vec<&FileInfo> = files
+        .iter()
+        .filter(|file| seen_paths.insert(path_identity(&file.path)))
+        .collect();
+
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for file in files {
         if file.size >= min_size {

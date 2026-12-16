@@ -1,4 +1,4 @@
-use dupefind::{find_duplicates, format_json, reclaimable_bytes, walk_files, DuplicateGroup};
+use dupefind::{find_duplicates, format_json, reclaimable_bytes, walk_files, DuplicateGroup, FileInfo};
 use std::fs;
 use std::path::PathBuf;
 
@@ -144,6 +144,43 @@ fn overlapping_roots_do_not_duplicate_errors() {
     let (files, errors) = walk_files(&[missing.clone(), missing.clone()]);
     assert!(files.is_empty());
     assert_eq!(errors.len(), 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn find_duplicates_deduplicates_overlapping_paths() {
+    let root = temp_root("find-overlap");
+    fs::write(root.join("a.txt"), b"same content").unwrap();
+    fs::write(root.join("b.txt"), b"same content").unwrap();
+
+    let files = vec![
+        FileInfo {
+            path: root.join("a.txt"),
+            size: 12,
+        },
+        FileInfo {
+            path: root.join("./a.txt"),
+            size: 12,
+        },
+        FileInfo {
+            path: root.join("b.txt"),
+            size: 12,
+        },
+    ];
+
+    let (groups, errors) = find_duplicates(&files, 1);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].files.len(), 2);
+    assert_eq!(
+        groups[0]
+            .files
+            .iter()
+            .filter(|path| *path == root.join("a.txt"))
+            .count(),
+        1
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
