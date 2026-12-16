@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInfo {
@@ -24,8 +24,10 @@ pub enum OutputFormat {
 pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     let mut files = Vec::new();
     let mut errors = Vec::new();
+    let mut seen_errors = HashSet::new();
+
     for root in roots {
-        collect_root(root, &mut files, &mut errors);
+        collect_root(root, &mut files, &mut errors, &mut seen_errors);
     }
 
     // The same location can be supplied through overlapping roots using different
@@ -33,42 +35,47 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     // tracking so those files are not reported as duplicates of themselves,
     // while the paths shown in the output remain unchanged.
     let mut seen_paths = HashSet::new();
-    files.retain(|file| {
-        let identity = file
-            .path
-            .canonicalize()
-            .unwrap_or_else(|_| file.path.clone());
-        seen_paths.insert(identity)
-    });
-
-    // Overlapping roots can also produce the same scan error more than once.
-    let mut seen_errors = HashSet::new();
-    errors.retain(|error| seen_errors.insert(error.clone()));
+    files.retain(|file| seen_paths.insert(path_identity(&file.path)));
 
     (files, errors)
 }
 
-fn collect_root(root: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
+fn collect_root(
+    root: &Path,
+    files: &mut Vec<FileInfo>,
+    errors: &mut Vec<String>,
+    seen_errors: &mut HashSet<String>,
+) {
     match fs::symlink_metadata(root) {
         Ok(meta) => {
             // Symlinks are skipped consistently, including when supplied as roots.
             if meta.file_type().is_symlink() {
             } else if meta.is_dir() {
-                walk_dir(root, files, errors);
+                walk_dir(root, files, errors, seen_errors);
             } else if meta.is_file() {
                 files.push(FileInfo {
                     path: root.to_path_buf(),
                     size: meta.len(),
                 });
             } else {
-                errors.push(format!("{}: not a regular file or directory", root.display()));
+                push_error(
+                    errors,
+                    seen_errors,
+                    root,
+                    "not a regular file or directory",
+                );
             }
         }
-        Err(err) => errors.push(format!("{}: {}", root.display(), err)),
+        Err(err) => push_error(errors, seen_errors, root, &err.to_string()),
     }
 }
 
-fn walk_dir(dir: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
+fn walk_dir(
+    dir: &Path,
+    files: &mut Vec<FileInfo>,
+    errors: &mut Vec<String>,
+    seen_errors: &mut HashSet<String>,
+) {
     match fs::read_dir(dir) {
         Ok(entries) => {
             let mut entries: Vec<_> = entries.collect();
@@ -88,28 +95,68 @@ fn walk_dir(dir: &Path, files: &mut Vec<FileInfo>, errors: &mut Vec<String>) {
                                 if meta.file_type().is_symlink() {
                                     // Skip symlinks to avoid cycles and surprising results.
                                 } else if meta.is_dir() {
-                                    walk_dir(&path, files, errors);
+                                    walk_dir(&path, files, errors, seen_errors);
                                 } else if meta.is_file() {
                                     files.push(FileInfo {
                                         path,
                                         size: meta.len(),
                                     });
                                 } else {
-                                    errors.push(format!(
-                                        "{}: not a regular file or directory",
-                                        path.display()
-                                    ));
+                                    push_error(
+                                        errors,
+                                        seen_errors,
+                                        &path,
+                                        "not a regular file or directory",
+                                    );
                                 }
                             }
-                            Err(err) => errors.push(format!("{}: {}", path.display(), err)),
+                            Err(err) => {
+                                push_error(errors, seen_errors, &path, &err.to_string())
+                            }
                         }
                     }
-                    Err(err) => errors.push(format!("{}: {}", dir.display(), err)),
+                    Err(err) => push_error(errors, seen_errors, dir, &err.to_string()),
                 }
             }
         }
-        Err(err) => errors.push(format!("{}: {}", dir.display(), err)),
+        Err(err) => push_error(errors, seen_errors, dir, &err.to_string()),
     }
+}
+
+fn push_error(
+    errors: &mut Vec<String>,
+    seen_errors: &mut HashSet<String>,
+    path: &Path,
+    detail: &str,
+) {
+    let message = format!("{}: {}", path.display(), detail);
+    // Use a normalized identity for deduplication while preserving the path
+    // originally supplied by the caller in the reported message.
+    let key = format!("{}: {}", path_identity(path).display(), detail);
+    if seen_errors.insert(key) {
+        errors.push(message);
+    }
+}
+
+fn path_identity(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|_| lexical_normalize(path))
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
 }
 
 pub fn find_duplicates(
