@@ -26,7 +26,14 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     let mut errors = Vec::new();
     let mut seen_errors = HashSet::new();
 
+    // Roots that resolve to the same location should not be traversed more
+    // than once. This avoids repeated work and duplicate error reports while
+    // leaving partially overlapping roots to be handled below.
+    let mut seen_roots = HashSet::new();
     for root in roots {
+        if !seen_roots.insert(path_identity(root)) {
+            continue;
+        }
         collect_root(root, &mut files, &mut errors, &mut seen_errors);
     }
 
