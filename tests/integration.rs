@@ -201,3 +201,22 @@ fn large_identical_files_are_duplicates() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn symlink_root_does_not_hide_target_root() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_root("symlink-root");
+    fs::create_dir_all(root.join("dir")).unwrap();
+    fs::write(root.join("dir/file.txt"), b"content").unwrap();
+    let link = root.join("link");
+    symlink(root.join("dir"), &link).unwrap();
+
+    let (files, errors) = walk_files(&[link, root.join("dir")]);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, root.join("dir/file.txt"));
+
+    let _ = fs::remove_dir_all(&root);
+}

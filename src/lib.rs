@@ -31,6 +31,17 @@ pub fn walk_files(roots: &[PathBuf]) -> (Vec<FileInfo>, Vec<String>) {
     // leaving partially overlapping roots to be handled below.
     let mut seen_roots = HashSet::new();
     for root in roots {
+        // A symbolic link is never traversed, so it must not be treated as
+        // the same root as its target. Otherwise a symlink supplied before the
+        // target would suppress scanning the target entirely.
+        let is_symlink = fs::symlink_metadata(root)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_symlink {
+            collect_root(root, &mut files, &mut errors, &mut seen_errors);
+            continue;
+        }
+
         if !seen_roots.insert(path_identity(root)) {
             continue;
         }
@@ -386,7 +397,7 @@ pub fn format_json(groups: &[DuplicateGroup], errors: &[String]) -> String {
             output.push_str(",\n");
         }
         output.push_str(&format!(
-            "    {{\"size\": {}, \"files\": [",
+            "    {\"size\": {}, \"files\": [",
             group.size
         ));
         for (file_index, path) in group.files.iter().enumerate() {
