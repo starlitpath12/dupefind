@@ -295,8 +295,10 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
     let mut ba = [0u8; 64 * 1024];
     let mut bb = [0u8; 64 * 1024];
     loop {
-        let na = ra.read(&mut ba)?;
-        let nb = rb.read(&mut bb)?;
+        // Read each buffer to completion so both sides use the same chunk
+        // size; a short read is not a content difference.
+        let na = read_full(&mut ra, &mut ba)?;
+        let nb = read_full(&mut rb, &mut bb)?;
         if na != nb {
             return Ok(false);
         }
@@ -307,6 +309,18 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
             return Ok(false);
         }
     }
+}
+
+fn read_full<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut total = 0;
+    while total < buf.len() {
+        let read = reader.read(&mut buf[total..])?;
+        if read == 0 {
+            break;
+        }
+        total += read;
+    }
+    Ok(total)
 }
 
 pub fn reclaimable_bytes(groups: &[DuplicateGroup]) -> u64 {

@@ -184,3 +184,20 @@ fn find_duplicates_deduplicates_overlapping_paths() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn large_identical_files_are_duplicates() {
+    let root = temp_root("large");
+    let data = vec![b'x'; 100_000];
+    fs::write(root.join("a.bin"), &data).unwrap();
+    fs::write(root.join("b.bin"), &data).unwrap();
+
+    let (files, errors) = walk_files(&[root.clone()]);
+    assert!(errors.is_empty(), "{:?}", errors);
+    let (groups, errors) = find_duplicates(&files, 1);
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].files.len(), 2);
+
+    let _ = fs::remove_dir_all(&root);
+}
