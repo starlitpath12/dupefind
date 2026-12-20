@@ -250,7 +250,7 @@ fn file_hash(path: &Path) -> std::io::Result<u64> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let read = reader.read(&mut buffer)?;
+        let read = read_full(&mut reader, &mut buffer)?;
         if read == 0 {
             break;
         }
