@@ -325,11 +325,12 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
 fn read_full<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut total = 0;
     while total < buf.len() {
-        let read = reader.read(&mut buf[total..])?;
-        if read == 0 {
-            break;
+        match reader.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(read) => total += read,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
         }
-        total += read;
     }
     Ok(total)
 }
