@@ -276,7 +276,7 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                 Err(err) => {
                     had_error = true;
                     if first_error.is_none() {
-                        first_error = Some(format!("{}: {}", path.display(), err));
+                        first_error = Some(err);
                     }
                 }
             }
@@ -295,21 +295,31 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
     groups
 }
 
-fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
+fn files_equal(a: &Path, b: &Path) -> Result<bool, String> {
     // A quick size check avoids reading files whose lengths already differ.
-    if fs::metadata(a)?.len() != fs::metadata(b)?.len() {
+    let size_a = fs::metadata(a)
+        .map_err(|err| format!("{}: {}", a.display(), err))?
+        .len();
+    let size_b = fs::metadata(b)
+        .map_err(|err| format!("{}: {}", b.display(), err))?
+        .len();
+    if size_a != size_b {
         return Ok(false);
     }
 
-    let mut ra = BufReader::with_capacity(64 * 1024, File::open(a)?);
-    let mut rb = BufReader::with_capacity(64 * 1024, File::open(b)?);
+    let mut ra = BufReader::with_capacity(64 * 1024, File::open(a)
+        .map_err(|err| format!("{}: {}", a.display(), err))?);
+    let mut rb = BufReader::with_capacity(64 * 1024, File::open(b)
+        .map_err(|err| format!("{}: {}", b.display(), err))?);
     let mut ba = [0u8; 64 * 1024];
     let mut bb = [0u8; 64 * 1024];
     loop {
         // Read each buffer to completion so both sides use the same chunk
         // size; a short read is not a content difference.
-        let na = read_full(&mut ra, &mut ba)?;
-        let nb = read_full(&mut rb, &mut bb)?;
+        let na = read_full(&mut ra, &mut ba)
+            .map_err(|err| format!("{}: {}", a.display(), err))?;
+        let nb = read_full(&mut rb, &mut bb)
+            .map_err(|err| format!("{}: {}", b.display(), err))?;
         if na != nb {
             return Ok(false);
         }
