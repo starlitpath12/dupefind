@@ -270,8 +270,9 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
         }
 
         let mut placed = false;
+        let mut skip = false;
         let mut index = 0;
-        while index < groups.len() && !placed {
+        while index < groups.len() && !placed && !skip {
             // Remove representatives that have become unreadable. Their peers,
             // if any, are identical to one another and remain grouped.
             while !groups[index].is_empty() {
@@ -298,16 +299,28 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                     index += 1;
                 }
                 Err(error) => {
-                    // The candidate was already verified as readable, so this
-                    // failure belongs to the representative. Report it once and
-                    // remove it instead of discarding the candidate.
-                    errors.push(error);
-                    groups[index].remove(0);
-                    if groups[index].is_empty() {
-                        groups.remove(index);
+                    // The candidate was verified as readable before partitioning,
+                    // but it may have become unreadable since then. In that case
+                    // keep the (still readable) representative and skip this
+                    // candidate. Otherwise the failure belongs to the
+                    // representative, which is removed so its peers can remain
+                    // grouped.
+                    if files_equal(&path, &path).is_err() {
+                        errors.push(error);
+                        skip = true;
+                    } else {
+                        errors.push(error);
+                        groups[index].remove(0);
+                        if groups[index].is_empty() {
+                            groups.remove(index);
+                        }
                     }
                 }
             }
+        }
+
+        if skip {
+            continue;
         }
 
         if !placed {
