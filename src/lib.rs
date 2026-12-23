@@ -261,37 +261,60 @@ fn file_hash(path: &Path) -> std::io::Result<u64> {
 
 fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<PathBuf>> {
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
+
     for path in paths {
+        // A file that cannot be read cannot be verified as a duplicate.
+        if let Err(error) = files_equal(&path, &path) {
+            errors.push(error);
+            continue;
+        }
+
         let mut placed = false;
-        let mut had_error = false;
-        let mut first_error: Option<String> = None;
-        for group in &mut groups {
-            match files_equal(&group[0], &path) {
-                Ok(true) => {
-                    group.push(path.clone());
-                    placed = true;
-                    break;
+        let mut index = 0;
+        while index < groups.len() && !placed {
+            // Remove representatives that have become unreadable. Their peers,
+            // if any, are identical to one another and remain grouped.
+            while !groups[index].is_empty() {
+                match files_equal(&groups[index][0], &groups[index][0]) {
+                    Ok(_) => break,
+                    Err(error) => {
+                        errors.push(error);
+                        groups[index].remove(0);
+                    }
                 }
-                Ok(false) => {}
-                Err(err) => {
-                    had_error = true;
-                    if first_error.is_none() {
-                        first_error = Some(err);
+            }
+
+            if groups[index].is_empty() {
+                groups.remove(index);
+                continue;
+            }
+
+            match files_equal(&groups[index][0], &path) {
+                Ok(true) => {
+                    groups[index].push(path.clone());
+                    placed = true;
+                }
+                Ok(false) => {
+                    index += 1;
+                }
+                Err(error) => {
+                    // The candidate was already verified as readable, so this
+                    // failure belongs to the representative. Report it once and
+                    // remove it instead of discarding the candidate.
+                    errors.push(error);
+                    groups[index].remove(0);
+                    if groups[index].is_empty() {
+                        groups.remove(index);
                     }
                 }
             }
         }
-        // A file that could not be compared is reported only when it cannot be
-        // placed in an existing group. Successfully grouping it elsewhere means
-        // the comparison failure was against a non-matching representative.
-        if !placed && !had_error {
+
+        if !placed {
             groups.push(vec![path]);
-        } else if !placed {
-            if let Some(error) = first_error {
-                errors.push(error);
-            }
         }
     }
+
     groups
 }
 
