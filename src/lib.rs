@@ -62,7 +62,7 @@ fn collect_root(
     root: &Path,
     files: &mut Vec<FileInfo>,
     errors: &mut Vec<String>,
-    seen_errors: &mut HashSet<String>,
+    seen_errors: &mut HashSet<(PathBuf, String)>,
 ) {
     match fs::symlink_metadata(root) {
         Ok(meta) => {
@@ -92,7 +92,7 @@ fn walk_dir(
     dir: &Path,
     files: &mut Vec<FileInfo>,
     errors: &mut Vec<String>,
-    seen_errors: &mut HashSet<String>,
+    seen_errors: &mut HashSet<(PathBuf, String)>,
 ) {
     match fs::read_dir(dir) {
         Ok(entries) => {
@@ -143,14 +143,14 @@ fn walk_dir(
 
 fn push_error(
     errors: &mut Vec<String>,
-    seen_errors: &mut HashSet<String>,
+    seen_errors: &mut HashSet<(PathBuf, String)>,
     path: &Path,
     detail: &str,
 ) {
     let message = format!("{}: {}", path.display(), detail);
-    // Use a normalized identity for deduplication while preserving the path
+    // Use the canonical path identity for deduplication while preserving the path
     // originally supplied by the caller in the reported message.
-    let key = format!("{}: {}", path_identity(path).display(), detail);
+    let key = (path_identity(path), detail.to_string());
     if seen_errors.insert(key) {
         errors.push(message);
     }
@@ -301,18 +301,20 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                 Err(error) => {
                     // The candidate was verified as readable before partitioning,
                     // but it may have become unreadable since then. In that case
-                    // keep the (still readable) representative and skip this
-                    // candidate. Otherwise the failure belongs to the
-                    // representative, which is removed so its peers can remain
-                    // grouped.
-                    if files_equal(&path, &path).is_err() {
-                        errors.push(error);
-                        skip = true;
-                    } else {
-                        errors.push(error);
-                        groups[index].remove(0);
-                        if groups[index].is_empty() {
-                            groups.remove(index);
+                    // report the candidate's own diagnostic and skip it. Otherwise
+                    // the failure belongs to the representative, which is removed
+                    // so its peers can remain grouped.
+                    match files_equal(&path, &path) {
+                        Err(candidate_error) => {
+                            errors.push(candidate_error);
+                            skip = true;
+                        }
+                        Ok(_) => {
+                            errors.push(error);
+                            groups[index].remove(0);
+                            if groups[index].is_empty() {
+                                groups.remove(index);
+                            }
                         }
                     }
                 }
