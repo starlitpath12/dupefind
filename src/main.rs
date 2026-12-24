@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process;
@@ -90,6 +91,9 @@ fn main() {
     let (files, mut errors) = walk_files(&roots);
     let (groups, hash_errors) = find_duplicates(&files, min_size);
     errors.extend(hash_errors);
+
+    let mut seen_errors = HashSet::new();
+    errors.retain(|error| seen_errors.insert(error.clone()));
 
     let output = match format {
         OutputFormat::Text => format_text(&groups, &errors),
