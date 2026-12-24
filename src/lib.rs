@@ -240,6 +240,11 @@ pub fn find_duplicates(
             .then_with(|| a.files.first().cmp(&b.files.first()))
     });
 
+    // Diagnostics are only useful once. Repeated paths are already removed
+    // above, but keep this final guard so no duplicate diagnostic survives.
+    let mut seen_errors = HashSet::new();
+    errors.retain(|error| seen_errors.insert(error.clone()));
+
     (groups, errors)
 }
 
