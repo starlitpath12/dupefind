@@ -315,7 +315,19 @@ fn partition_exact(paths: Vec<PathBuf>, errors: &mut Vec<String>) -> Vec<Vec<Pat
                             skip = true;
                         }
                         Ok(_) => {
-                            errors.push(error);
+                            // The candidate is readable, so the comparison
+                            // failure belongs to the representative. Re-check
+                            // the representative to report its current
+                            // diagnostic, falling back to the original error
+                            // if it has become readable again.
+                            let representative_error = match files_equal(
+                                &groups[index][0],
+                                &groups[index][0],
+                            ) {
+                                Err(representative_error) => representative_error,
+                                Ok(_) => error,
+                            };
+                            errors.push(representative_error);
                             groups[index].remove(0);
                             if groups[index].is_empty() {
                                 groups.remove(index);
