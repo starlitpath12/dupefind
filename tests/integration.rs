@@ -284,3 +284,38 @@ fn walk_files_deduplicates_missing_root_spellings() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn walk_files_deduplicates_missing_root_spellings_through_existing_parent() {
+    let root = temp_root("missing-parent-spelling");
+    let missing = root.join("missing");
+
+    let (files, errors) = walk_files(&[missing.clone(), root.join("nested/../missing")]);
+    assert!(files.is_empty());
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("missing"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn find_duplicates_deduplicates_missing_candidate_spellings() {
+    let root = temp_root("find-missing-spelling");
+    let files = vec![
+        FileInfo {
+            path: root.join("missing.txt"),
+            size: 4,
+        },
+        FileInfo {
+            path: root.join("nested/../missing.txt"),
+            size: 4,
+        },
+    ];
+
+    let (groups, errors) = find_duplicates(&files, 1);
+    assert!(groups.is_empty());
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("missing.txt"));
+
+    let _ = fs::remove_dir_all(&root);
+}

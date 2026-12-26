@@ -157,8 +157,28 @@ fn push_error(
 }
 
 fn path_identity(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|_| lexical_normalize(path))
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+
+    // For missing paths, canonicalize the nearest existing ancestor. This keeps
+    // different spellings of the same missing location (including paths that
+    // traverse an existing directory through `.` or `..`) from being treated as
+    // distinct identities, while still normalizing any remaining components.
+    let mut ancestor = path;
+    while let Some(parent) = ancestor.parent() {
+        if let Ok(canonical_ancestor) = parent.canonicalize() {
+            if let Ok(remainder) = path.strip_prefix(parent) {
+                return lexical_normalize(&canonical_ancestor.join(remainder));
+            }
+        }
+        if parent == ancestor {
+            break;
+        }
+        ancestor = parent;
+    }
+
+    lexical_normalize(path)
 }
 
 fn lexical_normalize(path: &Path) -> PathBuf {
